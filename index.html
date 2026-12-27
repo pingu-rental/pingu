@@ -21,6 +21,9 @@
 #tip{bottom:calc(64% + 16px);font-size:19px;font-weight:700}
 #msg{top:calc(36% + 34vw)}
 #bar{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:16px 16px calc(28px + env(safe-area-inset-bottom))}
+#ask{position:fixed;inset:0;z-index:9;background:#000a;display:grid;place-items:center;padding:24px;font:17px/1.6 system-ui,sans-serif}
+#ask div{background:#fff;color:#1d2b26;border-radius:20px;padding:22px;max-width:340px}#ask p{margin:0 0 16px}
+#ask button{display:block;width:100%;font:inherit;min-height:52px;border-radius:26px;border:0;background:#24574a;color:#fff;margin-top:10px}#ask #later{background:#eef1ef;color:#1d2b26}
 #bar button{font:inherit;min-height:52px;padding:8px 14px;border:2px solid #fff;border-radius:26px;background:#0008;color:#fff}
 #bar #shot{width:80px;height:80px;padding:0;border:6px solid #fff;border-radius:50%;background:#d9a441;font-size:0}
 #bar #shot:disabled{opacity:.4}#bar #light[aria-pressed=true]{background:#ffd23f;color:#000;border-color:#ffd23f}</style>
@@ -36,10 +39,50 @@
     function out(buf) { return btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
     function into(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
     function rand(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+    // ---- 保持登入、手機通知、桌面圖示數字 ----
+    function kept() { try { return JSON.parse(localStorage.getItem('pj_keep')) || {}; } catch (e) { return {}; } }
+    var swReady = null;
+    function worker() { if (!swReady) swReady = navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }); return swReady; }
+    function pushInfo() {
+      var can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var standalone = !!navigator.standalone || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      if (can) worker().catch(function () {});
+      return { can: can, ios: ios, standalone: standalone, perm: can ? Notification.permission : 'no' };
+    }
+    async function subscribe(key) {
+      var reg = await worker(), sub = await reg.pushManager.getSubscription();
+      if (sub && sub.options && sub.options.applicationServerKey && out(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: into(key) });
+      var j = sub.toJSON();
+      return { ok: true, sub: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } };
+    }
     var ops = {
+      keep2: async function (x) { var k = kept(); if (x.value) k[x.who] = x.value; else delete k[x.who]; localStorage.setItem('pj_keep', JSON.stringify(k)); return { ok: true }; },
+      pushSub: async function (w) { if (Notification.permission !== 'granted') return { ok: false }; return subscribe(w.key); },
+      // 通知權限一定要使用者在這一頁親手按,所以在這裡放一個按鈕
+      pushAsk: function (w) {
+        return new Promise(function (done) {
+          if (document.getElementById('ask')) return done({ ok: false });
+          var c = document.createElement('div'); c.id = 'ask'; c.setAttribute('role', 'dialog');
+          c.innerHTML = '<div><p></p><button id="yes"></button><button id="later"></button></div>';
+          c.querySelector('p').textContent = w.tip; c.querySelector('#yes').textContent = w.yes; c.querySelector('#later').textContent = w.later;
+          document.body.appendChild(c);
+          c.querySelector('#later').onclick = function () { c.remove(); done({ ok: false, closed: true }); };
+          c.querySelector('#yes').onclick = function () {
+            Notification.requestPermission().then(function (p) { if (p !== 'granted') return { ok: false, denied: p === 'denied' }; return subscribe(w.key); })
+              .catch(function () { return { ok: false }; }).then(function (r) { c.remove(); done(r); });
+          };
+        });
+      },
+      pushOff: async function () {
+        var reg = await worker(), sub = await reg.pushManager.getSubscription();
+        return { ok: true, endpoint: sub ? sub.endpoint : '' };
+      },
+      badge: async function (w) { if (navigator.setAppBadge) await (w.n ? navigator.setAppBadge(w.n) : navigator.clearAppBadge()); return { ok: true }; },
       hello: async function () {
         var can = !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-        return { can: can, saved: !!saved(), faces: { T: !!faces().T, O: !!faces().O }, share: true, visit: (location.hash.match(/^#visit=([\w-]{20,80})$/) || [])[1] || '', camera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) };
+        return { push: pushInfo(), kept: kept(), can: can, saved: !!saved(), faces: { T: !!faces().T, O: !!faces().O }, share: true, visit: (location.hash.match(/^#visit=([\w-]{20,80})$/) || [])[1] || '', camera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) };
       },
       register: async function (w) {
         var name = w && w.name ? '品居 ' + w.name : '品居管理員';
@@ -142,7 +185,21 @@
           var small = document.createElement('canvas'), sx = small.getContext('2d', { willReadFrequently: true }); small.width = 320; small.height = 100;
           function look() { // 看一眼框裡有沒有清楚的一排數字
             var f = frame(), g = new Uint8Array(32000); sx.drawImage(v, f[0], f[1], f[2], f[3], 0, 0, 320, 100); var d = sx.getImageData(0, 0, 320, 100).data;
-            for (var i = 0; i < 32000; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11; return digits(g, 320, 100);
+            for (var i = 0; i < 32000; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+            var r = digits(g, 320, 100); r.g = g; if (!r.ok) r.sharp = view(g).edge; return r;
+          }
+          // 保底用:把畫面縮成 32×10 格(看手有沒有停住),再量框裡有沒有東西、糊不糊(不讓它對著白牆拍)
+          function view(g) {
+            var cell = new Float32Array(320), lo = 255, hi = 0, edge = 0, x, y;
+            for (y = 0; y < 100; y++) for (x = 0; x < 320; x++) { cell[(y / 10 | 0) * 32 + (x / 10 | 0)] += g[y * 320 + x] / 100; if (x && Math.abs(g[y * 320 + x] - g[y * 320 + x - 1]) > 18) edge++; }
+            for (x = 0; x < 320; x++) { lo = Math.min(lo, cell[x]); hi = Math.max(hi, cell[x]); }
+            return { cell: cell, contrast: hi - lo, edge: edge / 32000 };
+          }
+          var prev = null, still = 0, opened = 0;
+          function steady(g) { // 畫面停住約 1 秒才算;開相機 1.5 秒後才啟用,先讓人對準
+            var n = view(g), move = 0; if (prev) for (var i = 0; i < 320; i++) move += Math.abs(n.cell[i] - prev[i]) / 320;
+            still = prev && move < (still >= 5 ? 22 : 13) && /* 開始倒數後容許一點手震 */ n.contrast > 35 && n.edge > .012 ? still + 1 : 0; prev = n.cell; if (!opened) opened = Date.now();
+            return still >= 5 && Date.now() - opened > 1500;
           }
           function cut(x, y, cw, ch, max, quality) { var o = document.createElement('canvas'), r = Math.min(1, max / Math.max(cw, ch)); o.width = Math.round(cw * r); o.height = Math.round(ch * r); o.getContext('2d').drawImage(v, x, y, cw, ch, 0, 0, o.width, o.height); return o.toDataURL('image/jpeg', quality); }
           var shooting = false;
@@ -157,7 +214,7 @@
           // 連續看到數字就變綠,倒數 3、2、1;中途跑掉就重來
           var good = 0, lost = 0, since = 0, timer = setInterval(function () {
             if (gone) return clearInterval(timer); if (!v.videoWidth || shooting) return;
-            var r = look(), ok = r.ok; if (ok) { good++; lost = 0; } else { lost++; if (lost > 2) { good = 0; since = 0; } }
+            var r = look(), hold = steady(r.g), ok = r.ok || hold; if (ok) { good++; lost = 0; } else { lost++; if (lost > 2) { good = 0; since = 0; } }
             if (good >= 3 && !since) since = Date.now();
             c.className = since ? 'ok' : ''; q('#tip').textContent = since ? w.hold || w.tip : w.tip;
             var left = since ? 3 - Math.floor((Date.now() - since) / 800) : 0; q('#num').textContent = since && left > 0 ? left : '';
