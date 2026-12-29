@@ -5,6 +5,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>品居</title>
+<meta name="referrer" content="no-referrer">
+<script>
+  // 防釣魚:品居不允許被放在別的網頁裡面
+  if (window.top !== window.self) {
+    window.stop();
+    document.documentElement.innerHTML = '<p style="font:18px/1.7 system-ui;padding:24px">⚠️ 有網頁把品居包在裡面,請不要輸入任何資料。<br><a target="_top" href="https://pingu-rental.github.io/pingu/">直接開啟品居</a></p>';
+  }
+</script>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -23,6 +31,7 @@
 #bar{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:16px 16px calc(28px + env(safe-area-inset-bottom))}
 #ask{position:fixed;inset:0;z-index:9;background:#000a;display:grid;place-items:center;padding:24px;font:17px/1.6 system-ui,sans-serif}
 #ask div{background:#fff;color:#1d2b26;border-radius:20px;padding:22px;max-width:340px}#ask p{margin:0 0 16px}
+#ask button[hidden]{display:none}
 #ask button{display:block;width:100%;font:inherit;min-height:52px;border-radius:26px;border:0;background:#24574a;color:#fff;margin-top:10px}#ask #later{background:#eef1ef;color:#1d2b26}
 #bar button{font:inherit;min-height:52px;padding:8px 14px;border:2px solid #fff;border-radius:26px;background:#0008;color:#fff}
 #bar #shot{width:80px;height:80px;padding:0;border:6px solid #fff;border-radius:50%;background:#d9a441;font-size:0}
@@ -232,6 +241,27 @@
     });
   })();
 </script>
+<script>
+  // 掃安裝 QR code 進來的(?install=1):教他裝到桌面;已經從桌面打開就不顯示
+  (function () {
+    var standalone = !!navigator.standalone || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    var deferred = null;
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; var b = document.getElementById('inst'); if (b) b.hidden = false; });
+    window.addEventListener('appinstalled', function () { var a = document.getElementById('ask'); if (a) a.remove(); });
+    if (standalone || !/[?&]install=1/.test(location.search)) return;
+    var ua = navigator.userAgent, ios = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var a = document.createElement('div'); a.id = 'ask'; a.setAttribute('role', 'dialog');
+    a.innerHTML = '<div><p><b>把品居裝到手機桌面</b></p>' + (ios
+      ? '<p>1. 用 <b>Safari</b> 開這一頁<br>2. 按「分享」按鈕(方框加向上箭頭;沒看到就先按「⋯」)<br>3. 選「<b>加入主畫面</b>」<br>4. 按「加入」</p><p><small>Safari → Share → Add to Home Screen</small></p>'
+      : '<p>按下面的「安裝」。<br>沒有出現安裝鍵的話:用 <b>Chrome</b> 開這一頁 → 右上角「⋮」→「<b>加到主畫面</b>」或「安裝應用程式」</p><p><small>Chrome → ⋮ → Add to Home screen</small></p><button id="inst" hidden>安裝</button>')
+      + '<button id="later">先不裝,直接使用</button></div>';
+    document.body.appendChild(a);
+    var i = document.getElementById('inst');
+    if (i) { i.hidden = !deferred; i.onclick = function () { if (!deferred) return; deferred.prompt(); deferred = null; i.hidden = true; }; }
+    document.getElementById('later').onclick = function () { a.remove(); };
+  })();
+</script>
 <iframe src="https://script.google.com/macros/s/AKfycbzKocm8wfst1q7sbLqYqgUjmwI55a2V674CLtO1YC5qvTSeQYu2ZyyHGomx7--HcVFc/exec" title="品居"></iframe>
 </body>
 </html>
+ 
